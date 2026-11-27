@@ -7,7 +7,7 @@ from typing import Any
 
 from PIL import Image
 
-from . import (arrival, bands, cards, compare, conform, cutouts, dossiers, landmarks, outline,
+from . import (arrival, bands, cards, compare, conform, crack_split, cutouts, dossiers, landmarks, outline,
                paper_findings, profile, restoration, signal_review, spectrum, ticks, tonal, trace)
 from .database import Database, canonical
 from .digitize import open_raster, png
@@ -146,6 +146,10 @@ def _image_work(first: Source, kind: str, data: dict) -> Readback:
         return Readback(values, preview)
     if kind == "paper-findings":
         values, preview = paper_findings.detect(image, paper, paper_findings.Detection.read(settings, *dims))
+        return Readback(values, preview)
+    if kind == "crack-split":
+        plan = crack_split.SplitPlan.read(settings, *dims)
+        values, preview = crack_split.analyze(image, paper, plan)
         return Readback(values, preview)
     if kind == "restoration":
         values, preview, diagnostic = restoration.develop(image, paper, restoration.Contrast.read(settings, *dims))

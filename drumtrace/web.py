@@ -282,6 +282,11 @@ def compare_probe(id):
     return jsonify(workspace().compare_probe(id, document()))
 
 
+@api.post("/results/<id>/crack-probe")
+def crack_probe(id):
+    return jsonify(workspace().crack_probe(id, document()))
+
+
 def create_app(data: str | Path | None = None) -> Flask:
     archive_dir = Path(data or os.environ.get("DRUMTRACE_DATA", HOME / "runtime-data"))
     app = Flask(__name__, static_folder=str(HOME / "static"), static_url_path="/static")

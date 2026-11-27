@@ -5,8 +5,9 @@ from typing import Any
 
 from PIL import Image
 
-from . import (arrival, bands, cards, compare, conform, cutouts, dossiers, landmarks, marks, outline, packets,
-               paper_findings, profile, replay, restoration, signal_review, spectrum, ticks, tonal, trace, witness)
+from . import (arrival, bands, cards, compare, conform, crack_split, cutouts, dossiers, landmarks, marks,
+               outline, packets, paper_findings, profile, replay, restoration, signal_review, spectrum, ticks,
+               tonal, trace, witness)
 from .catalog import Catalog
 from .database import Database
 from .digitize import jpeg, png, thumbnail
@@ -25,7 +26,8 @@ TOOLS = {
     "compare": "复扫比绘",
     "board": "裁片复核板",
     "band": "纸道导览",
-    "rectify": "校正副本", "paper-findings": "纸况巡检", "restoration": "褪色原图校读",
+    "rectify": "校正副本", "paper-findings": "纸况巡检", "crack-split": "疑裂分幅",
+    "restoration": "褪色原图校读",
     "cutout": "放大取读", "signal": "振幅复算", "dossiers": "读签见证卡",
     "tonal": "扫描灰阶校验", "outline": "纸边取景", "spectrum": "波谱读片", "landmarks": "刻痕套准",
 }
@@ -177,7 +179,8 @@ class Workbench:
             "ticks": self._ticks, "image-audit": self._audit, "compare": self._compare,
             "board": self._board, "band": self._bands, "rectify": self._rectify,
             "signal": self._signal, "cutout": self._cutout, "restoration": self._restore,
-            "paper-findings": self._paper_findings, "tonal": self._tonal, "outline": self._outline,
+            "paper-findings": self._paper_findings, "crack-split": self._crack_split,
+            "tonal": self._tonal, "outline": self._outline,
             "dossiers": self._dossiers, "spectrum": self._spectrum, "landmarks": self._landmarks,
         }
         if tool not in operations:
@@ -300,6 +303,11 @@ class Workbench:
         report, image = paper_findings.detect(context.image, context.annotations, option)
         return Computation("paper-findings", report, [context.source(paper=True)]).include_image(self.db, image)
 
+    def _crack_split(self, context: Context, body: dict) -> Computation:
+        plan = crack_split.SplitPlan.read(body, context.scan["width"], context.scan["height"])
+        report, image = crack_split.analyze(context.image, context.annotations, plan)
+        return Computation("crack-split", report, [context.source(paper=True)]).include_image(self.db, image)
+
     def _tonal(self, context: Context, body: dict) -> Computation:
         option = tonal.GrayRamp.read(body, context.scan["width"], context.scan["height"])
         report, image = tonal.measure(context.image, context.annotations, option)
@@ -352,6 +360,17 @@ class Workbench:
             interval = Interval.read(sample, "走时缩略范围")
         buckets = integer(value.get("buckets", 200), "列数", 10, 1200)
         return profile.envelope(record["payload"], interval, buckets)
+
+    def crack_probe(self, id: str, payload: Any) -> dict:
+        item = self.db.result(id, "crack-split")
+        witness.need_current(self.db, item)
+        context = self.context(item["scan_id"])
+        saved = item["payload"]["settings"]
+        plan = crack_split.SplitPlan.read(saved, context.scan["width"], context.scan["height"])
+        value = obj(payload, "疑裂回查")
+        strategy = choice(value.get("strategy", "economy"), "分幅策略", crack_split.STRATEGIES)
+        width = integer(value.get("width"), "最小纸宽 / px", 1, 24)
+        return crack_split.backcheck(context.image, context.annotations, plan, strategy, width)
 
     def compare_probe(self, id: str, body: Any) -> dict:
         item = self.db.result(id, "compare")

@@ -14,7 +14,8 @@ TITLES = {
     "ticks": "秒齿巡检", "image-audit": "扫描质检", "compare": "复扫比绘",
     "board": "裁片复核板", "band": "纸带导览", "rectify": "校正副本",
     "signal": "振幅复算", "cutout": "放大取读", "tonal": "扫描灰阶校验", "outline": "纸边取景",
-    "restoration": "褪色校读", "landmarks": "刻痕套准", "spectrum": "波谱读片", "paper-findings": "纸况巡检", "dossiers": "见证卡",
+    "restoration": "褪色校读", "landmarks": "刻痕套准", "spectrum": "波谱读片",
+    "paper-findings": "纸况巡检", "crack-split": "疑裂分幅", "dossiers": "见证卡",
 }
 DECISIONS = ("confirmed", "unreadable", "return")
 PAPER_KEYS = ("id", "kind", "region")
@@ -130,7 +131,8 @@ def summarize(record: dict) -> dict:
         keys = ["config", "global", "watch_cells"]
     elif kind == "ticks":
         keys = ["settings", "summary"]
-    elif kind in ("band", "rectify", "signal", "cutout", "tonal", "outline", "restoration", "paper-findings", "dossiers", "spectrum", "landmarks"):
+    elif kind in ("band", "rectify", "signal", "cutout", "tonal", "outline", "restoration",
+                  "paper-findings", "crack-split", "dossiers", "spectrum", "landmarks"):
         keys = ["settings", "summary"]
     else:
         keys = ["window", "minimum_mm", "maximum_mm", "observed", "peak_to_peak_mm"]

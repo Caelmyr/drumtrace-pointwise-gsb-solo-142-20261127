@@ -69,6 +69,15 @@ def sheet(name: str, seed: int, missing: tuple[int, int], dark: tuple = (36, 43,
         x = left + missing[0]
         draw.line((x, 111, x + 7, 210), fill=(227, 198, 165), width=4)
         draw.line((x + 3, 111, x + 10, 207), fill=(199, 162, 130), width=1)
+    if seed == 12:
+        # 一条亮于纸底、略有弯折的细疑裂，绘制在格线之后以保持连续，供疑裂分幅练习。
+        crack_x = left + 246
+        points = []
+        for y in range(108, 300):
+            wobble = 2.5 * math.sin((y - 108) / 16.0) + (1.2 if y > 214 else 0.0)
+            points.append((crack_x + wobble, y))
+        draw.line(points, fill=(252, 246, 226), width=1)
+        draw.line([(px + 1, py) for px, py in points], fill=(248, 240, 218), width=1)
     draw.line((42, 330, 122, 330), fill=(102, 77, 51), width=2)
     draw.text((130, 323), "5 mm", fill=(102, 77, 51))
     raster.save(DEMO / name, format="PNG", dpi=(240, 240), compress_level=8)
@@ -77,7 +86,8 @@ def sheet(name: str, seed: int, missing: tuple[int, int], dark: tuple = (36, 43,
 def main():
     rows = [
         ("drum-west.png", 11, (), (42, 40, 38), "西台站 · 标准鼓段", "合成训练纸带。上方秒齿，下面两道书写线；演示寻读范围 22 至 33 秒。"),
-        ("drum-repeat.png", 12, (354, 367), (55, 47, 42), "西台站 · 复扫鼓段", "合成复扫。首道的 22 秒附近带折痕和短缺笔。"),
+        ("drum-repeat.png", 12, (354, 367), (55, 47, 42), "西台站 · 复扫鼓段",
+         "合成复扫。首道的 22 秒附近带折痕和短缺笔，x≈282 处有一条亮于纸底的弯折疑裂。"),
         ("drum-blue.png", 21, (698, 726), (112, 104, 80), "蓝格鼓段 · 褪色样", "合成蓝格薄纸。深笔较浅，后半段有断笔，便于检查原扫色和覆盖。"),
     ]
     for name, seed, missing, dark, _, _ in rows:

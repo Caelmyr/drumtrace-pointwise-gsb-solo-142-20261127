@@ -7,7 +7,7 @@ const scanURL = (suffix = '') => '/api/scans/' + store.focus.scan.id + suffix;
 const kindLabel = {
   scale:'纸张标尺', grid:'退格与墨色', probe:'原像点读', paper:'纸况标记', band:'纸道导览',
   trace:'纸道描迹', arrival:'到时读签', measures:'区间量读', signal:'振幅复算',
-  ticks:'秒齿巡检', 'image-audit':'扫描质检', 'paper-findings':'纸况巡检',
+  ticks:'秒齿巡检', 'image-audit':'扫描质检', 'paper-findings':'纸况巡检', 'crack-split':'疑裂分幅',
   restoration:'褪色原图校读', compare:'复扫比绘', rectify:'纸带校正', cutout:'放大取读',
   board:'裁片复核板', dossiers:'读签见证卡', tonal:'扫描灰阶校验', outline:'纸边取景', spectrum:'波谱读片', landmarks:'刻痕套准',
 };
@@ -239,6 +239,22 @@ function toolForm(key) {
       field('name','证据卡名','Arrival witness','text') + field('before','时标前秒',1.4) + field('after','时标后秒',2.2) +
       field('padding','取景边留 / px',14) + check('show_measure','显示标尺偏转框',true) + submit('制作见证卡'));
   }
+  if (key === 'crack-split') {
+    const s = store.focus.scan;
+    const pick = (target, label) => pickPoint('box', target, label);
+    const defaults = s.origin === 'synthetic' && s.width === 1024 && s.height === 360
+      ? {area:{left:250,top:120,right:330,bottom:230}, band:{left:272,top:120,right:292,bottom:230},
+         side_a:{left:256,top:140,right:268,bottom:170}, side_b:{left:296,top:140,right:308,bottom:170}}
+      : {area:{left:20,top:20,right:140,bottom:120}, band:{left:70,top:20,right:90,bottom:120},
+         side_a:{left:26,top:40,right:62,bottom:70}, side_b:{left:98,top:40,right:134,bottom:70}};
+    const boxBlock = (name, label, box) => '<div class="tool-actions">' + pick(name, '图上框选' + label) + '</div>' +
+      boxFields(box, name).replace('原图矩形框 · px', label + ' · 原像素');
+    return operatorForm('在最多 180×120 原像素的纸面里圈出疑裂窄带，两侧各放一块完整实拍的已认纸。系统只沿窄带内达到亮度门槛的实拍像点找连续裂界，给少划可见纸与沿最清楚裂纹两种分幅。',
+      boxBlock('area','巡检纸面',defaults.area) + boxBlock('band','疑裂窄带',defaults.band) +
+      boxBlock('side_a','已认纸 A',defaults.side_a) + boxBlock('side_b','已认纸 B',defaults.side_b) +
+      field('threshold','裂界亮度门槛（0–1）',.78) + field('minimal_bridge','回查最小纸宽 / px',2) +
+      submit('保存疑裂分幅'));
+  }
   const presets = {
     band:['先找纸上近似横向的读带位置。',normalBounds('band'),field('spacing','最小道间距 / px',24)+field('floor','最小强度',.06)+field('spread','框半高 / px',13)],
     'image-audit':['按小格核对纸面覆盖、裁白和明暗差。',paperBox,field('grid_size','质检分格',4)+field('low_clip','纯黑阈值',.025)+field('high_clip','纯白阈值',.975)+field('min_dark','最低格内明暗差',.15)],
@@ -310,6 +326,9 @@ async function runTool(key,form) {
   if (key==='landmarks') data.points=parseRows(value.points,['ax','ay','bx','by']).map(p=>({a:{x:p.ax,y:p.ay},b:{x:p.bx,y:p.by}}));
   if (key==='compare' || key==='rectify') Object.assign(data,{time:interval(value,'time'),amplitude:interval(value,'amplitude')});
   if (key==='board') data.regions=parseRows(value.regions,['left','top','right','bottom']);
+  if (key==='crack-split') data={area:readBox(value,'area'),band:readBox(value,'band'),
+    side_a:readBox(value,'side_a'),side_b:readBox(value,'side_b'),
+    threshold:value.threshold,minimal_bridge:value.minimal_bridge};
   const record=await api(scanURL('/tools/'+key),{method:'POST',data});
   await refreshFocus({keepTool: true});
   await loadResult(record.id);
@@ -499,6 +518,19 @@ function paintResult(){
     content=cards({'可读原迹':percent(p.observed_fraction),'连续段数':p.continuous_runs,'覆盖 / s':p.observed_seconds,'峰峰值 / mm':p.peak_to_peak_mm,'中位振幅':p.center_mm});
   } else if(item.kind==='compare'){
     content=cards({'同覆盖像素':p.summary.joint_pixels,'只有 A':p.summary.a_only_pixels,'只有 B':p.summary.b_only_pixels,'强差异':percent(p.summary.difference_fraction)});
+  } else if(item.kind==='crack-split'){
+    const crackState={split:'已分成两片',review:'待人工核对',unresolved:'未找到连续裂界'};
+    const point=p.probe_point;
+    content=cards({'候选裂界像点':p.summary.candidate_pixels,'原扫覆盖':percent(p.summary.observed_fraction),
+      '少划可见纸划掉':p.summary.economy_removed,'清楚裂纹划掉':p.summary.clearest_removed})+
+      p.variants.map(v=>{
+        const reaches=v.state==='unresolved'?'':Object.entries(v.anchors_kept).map(([k,ok])=>k+':'+(ok?'是':'否')).join('  ');
+        return '<div class="readout crack-variant"><strong>'+esc(v.label)+' · '+esc(crackState[v.state]||v.state)+'</strong>'+
+          '<p>'+esc(v.reason||('实测裂界 '+v.evidence_boundary.length+' 点，划掉可见纸 '+v.removed_visible_pixels+' 像点，待核延拓 '+v.pending_pixels+' 点。'+reaches))+'</p>'+
+          (v.state==='unresolved'?'':'<div class="fields"><label class="field">回查最小纸宽 / px<input type="number" min="1" max="24" value="'+esc(p.settings.minimal_bridge)+'" data-crack-width="'+esc(v.strategy)+'"></label>'+
+          '<button type="button" class="plain" data-crack-probe="'+esc(v.strategy)+'">沿此宽度回查已认纸</button></div>')+'</div>';
+      }).join('')+
+      (point?'<p class="readout">点读纸点 原图 '+point.x+'，'+point.y+'（亮度 '+fixed(point.luminance,3)+'），单点颜色与原位置可照常查。</p>':'');
   } else{
     const labels={ticks:'时齿',possible_gaps:'待核断齿',median_spacing:'中位齿距 / s',bands:'纸带',shown:'待核纸况',observed_fraction:'原扫覆盖',included:'可复核',peaks:'峰数',energy_mm2s:'平方振幅积分',image_width:'宽度 / px',image_height:'高度 / px',adjusted_pixels:'校读像素',confirmed:'可登记'};
     content=cards(Object.fromEntries(Object.entries(p.summary || {}).filter(([,v])=>v==null || ['number','string','boolean'].includes(typeof v)).slice(0,6).map(([k,v])=>[labels[k]||k,v])));
@@ -523,6 +555,17 @@ function paintResult(){
   if(plot) drawWave(plot,p.samples);
   const comparison=$('[data-probe-compare]');
   if(comparison)comparison.onclick=event=>busy(null,()=>compareAt(item,comparison,event));
+  $$('[data-crack-probe]',out).forEach(button=>button.onclick=()=>busy(button,async ()=>{
+    const strategy=button.dataset.crackProbe;
+    const widthInput=$('[data-crack-width="'+strategy+'"]',out);
+    const answer=await api('/api/results/'+item.id+'/crack-probe',{method:'POST',data:{strategy,width:Number(widthInput.value)}});
+    const reachText=Object.entries(answer.width_check.reaches).map(([k,state])=>'已认纸 '+k+'：'+
+      ({reached:'可回到该纸',thin_bridge:'仅细桥，留待核',lost:'断扫或无原扫，留待核'}[state]||state)).join('　');
+    $('#compare-sample').innerHTML=statusPanel(answer.width_check.state==='reached'?'该宽度可回到已认纸':'留待核',
+      answer.label+' · 最小纸宽 '+answer.width_check.width_px+' px',
+      {'点读纸点':answer.probe_point?answer.probe_point.x+', '+answer.probe_point.y:'—',
+       '点读 RGB':answer.probe_rgb?answer.probe_rgb.join(', '):'—','回查结果':reachText})+rawDetails(answer);
+  }));
 }
 function drawWave(canvas,samples) {
   const context=canvas.getContext('2d'), w=canvas.width,h=canvas.height;
