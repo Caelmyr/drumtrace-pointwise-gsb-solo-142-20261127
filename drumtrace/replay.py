@@ -8,7 +8,7 @@ from typing import Any
 from PIL import Image
 
 from . import (arrival, bands, cards, compare, conform, cutouts, dossiers, landmarks, outline,
-               paper_findings, profile, restoration, signal_review, spectrum, ticks, tonal, trace)
+               paper_findings, profile, restoration, signal_review, spectrum, splice, ticks, tonal, trace)
 from .database import Database, canonical
 from .digitize import open_raster, png
 from .errors import ArchiveError, Conflict, require
@@ -35,6 +35,10 @@ class Source:
 
     def dimensions(self) -> tuple[int, int]:
         return self.scan["width"], self.scan["height"]
+
+    @property
+    def annotations(self) -> list[dict]:
+        return self.paper
 
 
 @dataclass
@@ -195,6 +199,36 @@ def _linked(db: Database, record: dict, first: Source, kind: str) -> Readback:
     raise ArchiveError("未知的依存结果", code="replay_unavailable")
 
 
+def _splice(db: Database, record: dict, sources: list) -> Readback:
+    require(len(sources) == 2, "换片拼接缺少第二张原扫快照")
+    first, second = open_snapshot(db, sources[0]), open_snapshot(db, sources[1])
+    payload = record["payload"]
+    trace_a = db.result(payload["first"]["trace"], "trace")
+    trace_b = db.result(payload["second"]["trace"], "trace")
+    plan = splice.SplicePlan.read({**payload["settings"], "second": second.scan["id"]})
+    junction = payload["junction"]["station_seconds"]
+    data, art = splice.build_splice(first, second, trace_a, trace_b, plan, junction)
+    return Readback(data, art)
+
+
+def _splice_arrival(db: Database, record: dict, first: Source) -> Readback:
+    splice_record = db.result(record["sources"][0]["linked"], "splice")
+    payload = splice_record["payload"]
+    trace_a = db.result(payload["first"]["trace"], "trace")
+    trace_b = db.result(payload["second"]["trace"], "trace")
+    second = open_snapshot(db, next(row for row in splice_record["sources"]
+                                    if row["scan"] == payload["second"]["scan"]))
+    shift = payload["clock_offset_seconds"]
+    traces = {
+        trace_a["scan_id"]: {**trace_a, "_shift": 0.0, "_title": payload["first"]["title"]},
+        trace_b["scan_id"]: {**trace_b, "_shift": shift, "_title": payload["second"]["title"]},
+    }
+    scales = {first.scan["id"]: first.scale(), second.scan["id"]: second.scale()}
+    reader = arrival.Reading.read(record["payload"]["settings"])
+    values = splice.pick_splice(payload["merged"], traces, scales, reader, first.scale())
+    return Readback(values)
+
+
 def _bootstrap(db: Database, record: dict) -> Readback:
     sources = record["sources"]
     require(bool(sources), "无来源清单可供重算")
@@ -202,6 +236,8 @@ def _bootstrap(db: Database, record: dict) -> Readback:
     kind = record["kind"]
     if kind in ("arrival", "measures", "signal", "spectrum", "dossiers"):
         return _linked(db, record, first, kind)
+    if kind == "splice-arrival":
+        return _splice_arrival(db, record, first)
     if kind == "trace":
         return _trace(first, record["payload"])
     if kind in ("compare", "landmarks"):
@@ -213,6 +249,8 @@ def _bootstrap(db: Database, record: dict) -> Readback:
         values, preview, diff = landmarks.report(plan, first.image, other.image, first.paper, other.paper)
         values["other"] = other.scan["id"]
         return Readback(values, preview, diff)
+    if kind == "splice":
+        return _splice(db, record, sources)
     return _image_work(first, kind, record["payload"])
 
 

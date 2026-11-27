@@ -10,6 +10,7 @@ const kindLabel = {
   ticks:'秒齿巡检', 'image-audit':'扫描质检', 'paper-findings':'纸况巡检',
   restoration:'褪色原图校读', compare:'复扫比绘', rectify:'纸带校正', cutout:'放大取读',
   board:'裁片复核板', dossiers:'读签见证卡', tonal:'扫描灰阶校验', outline:'纸边取景', spectrum:'波谱读片', landmarks:'刻痕套准',
+  splice:'双扫换片拼接', 'splice-arrival':'拼接到时读签',
 };
 const optionsOrder = Object.entries(kindLabel);
 const decisionText = {entered:'可登记',recheck:'待复查',check_quiet:'基线窗待复查',confirmed:'已确认',return:'待补',unreadable:'不可读'};
@@ -221,6 +222,30 @@ function toolForm(key) {
     return operatorForm('按已存纸尺生成共同时间和毫米坐标。标尺及扫描边界在图上可回查。',
       extra + intervalFields('time','纸带秒窗',0,Math.min(50,duration)) + intervalFields('amplitude','振幅 / mm',-4,4) + submit('保存'+kindLabel[key]));
   }
+  if (key === 'splice' || key === 'splice-arrival') {
+    const peers = store.scans.filter(s => s.id !== scan.id && s.collection_id === scan.collection_id);
+    if (key === 'splice') {
+      const myTraces = store.focus.results.filter(r => r.kind === 'trace' && r.validity.current);
+      const defaultWindow = scan.origin === 'synthetic' ? [32, 45] : [0, Math.min(30, duration)];
+      return operatorForm('两张同一鼓段的原扫各自留开头与结尾。按同一台站时刻在换片秒窗内落接，折痕与少纸缺口原样保留，不补造墨迹。',
+        select('first_trace','前一张描迹（留开头）',myTraces.length ? myTraces.map(r=>[r.id,r.name]) : [['','当前扫描先保存描迹']]) +
+        select('second','后一张原扫（留结尾）',peers.length ? peers.map(s=>[s.id,s.title]) : [['','请先导入后一张原扫']]) +
+        select('second_trace','后一张描迹',[['','选定后一张原扫后，在其页面保存描迹']]) +
+        intervalFields('window','换片秒窗 / 台站 s',defaultWindow[0],defaultWindow[1]) +
+        '<div class="fields">' + field('tolerance_mm','接点允许错位 / mm',1.0) + field('keep_seconds','两侧至少连续原墨 / s',1.0) + '</div>' +
+        select('preference','接点取舍',[['clarity','尽量多留清楚墨线'],['steady','尽量小改变接处笔向']],'clarity') +
+        '<div class="fields">' + field('width','拼接线宽 / px',1100) + field('height','拼接线高 / px',260) + '</div>' +
+        submit('计算接点并拼接'));
+    }
+    const splices = store.focus.results.filter(r => r.kind === 'splice' && r.validity.current);
+    return operatorForm('在拼接描迹上做到时读签。门槛跨越点与持续末点分在接点两侧时，会要求一份原扫单独证实后才登记，否则留待复查。',
+      select('splice','已保存换片拼接',splices.length ? splices.map(r=>[r.id,r.name+' · '+r.added.slice(11,19)]) : [['','先保存换片拼接']]) +
+      field('label','读签名','拼接 P 波读签','text') +
+      select('phase','波段',[['P','P 波'],['S','S 波'],['coda','尾波'],['uncategorized','未分段']],'P') +
+      intervalFields('quiet','平静窗 / s',phaseWindow[0],phaseWindow[1]) + intervalFields('search','寻读窗 / 台站 s',phaseWindow[2],phaseWindow[3]) +
+      '<div class="fields">' + field('threshold','偏转门槛 / mm',.42) + field('hold','持续 / s',.45) + '</div>' +
+      select('polarity','偏转方向',[['either','任一方向'],['up','向上'],['down','向下']],'either') + submit('生成拼接到时读签'));
+  }
   if (key === 'board') {
     const small = normalBounds('cutout');
     const regionText = [small.left,small.top,small.right,small.bottom].join(' ');
@@ -267,6 +292,20 @@ function showTool() {
     toast('已填入这份合成练习件的纸尺');
   };
   if (key === 'paper') showNotes();
+  if (key === 'splice') wireSpliceForm(form);
+}
+function wireSpliceForm(form) {
+  const secondSelect = form.elements.second, traceSelect = form.elements.second_trace;
+  async function refresh() {
+    const id = secondSelect.value;
+    if (!id) { traceSelect.innerHTML = opt([['','选定后一张原扫后，在其页面保存描迹']]); return; }
+    const state = await api('/api/scans/' + id);
+    const traces = state.results.filter(r => r.kind === 'trace' && r.validity.current);
+    traceSelect.innerHTML = opt(traces.length ? traces.map(r => [r.id, r.name + ' · ' + r.added.slice(11,19)])
+      : [['','该原扫还没有当前有效的描迹']]);
+  }
+  secondSelect.onchange = () => busy(null, refresh);
+  refresh();
 }
 function showNotes() {
   const out = $('#tool-output');
@@ -305,6 +344,8 @@ async function runTool(key,form) {
   let data = {...value,region:box,area:box,window:box};
   if (key==='trace') data.anchors=parseRows(value.anchors,['x','y']);
   if (key==='arrival') Object.assign(data,{quiet:interval(value,'quiet'),search:interval(value,'search')});
+  if (key==='splice-arrival') Object.assign(data,{quiet:interval(value,'quiet'),search:interval(value,'search')});
+  if (key==='splice') data.window=interval(value,'window');
   if (key==='measures' || key==='signal' || key==='spectrum') data.window=interval(value,'window');
   if (key==='spectrum') data.frequency=interval(value,'frequency');
   if (key==='landmarks') data.points=parseRows(value.points,['ax','ay','bx','by']).map(p=>({a:{x:p.ax,y:p.ay},b:{x:p.bx,y:p.by}}));
@@ -478,7 +519,7 @@ function paintResult(){
   const out=$('#result-output'), item=store.result, p=item?.payload;
   if(!item){out.innerHTML='<p class="empty">在右侧工具中保存结果后，可在这里复核与下载。</p>';return;}
   const url='/api/results/'+item.id+'/asset/';
-  const canCSV=['trace','ticks','compare','image-audit','signal','tonal'].includes(item.kind);
+  const canCSV=['trace','ticks','compare','image-audit','signal','tonal','splice'].includes(item.kind);
   const links = (canCSV ? '<a class="button plain" href="'+url+'csv">表格 CSV</a>' : '') +
     (p.preview_digest ? '<a class="button plain" href="'+url+'preview?download=1">预览 PNG</a>' : '') +
     (p.density_digest ? '<a class="button plain" href="'+url+'density?download=1">诊断 PNG</a>' : '') +
@@ -488,6 +529,21 @@ function paintResult(){
     const r=p.reading;
     content=statusPanel(decisionText[p.status]||p.status,p.reason,{'累计秒':r?.seconds,'台站时刻':r?.clock,'波段':r?.phase,'偏转 / mm':r?.offset_mm,'确认到 / s':r?.confirmed_to})+
       (r?'<button type="button" id="source-jump" class="plain">回到原扫读签点</button>':'');
+  } else if(item.kind==='splice'){
+    const j=p.junction;
+    content=cards({'台站时差 / s':p.clock_offset_seconds,'合格接点':p.candidate_count,'接点台站秒':j.station_seconds,
+      '接点错位 / mm':j.offset_mm,'接处笔向变化 / °':j.direction_change_deg,'连续墨迹':j.contiguous_ink?'是':'否',
+      '保留缺口':p.merged.gaps.length,'左侧连续 / s':j.left_run_seconds,'右侧连续 / s':j.right_run_seconds})+
+      spliceCandidates(item)+
+      '<button type="button" id="splice-jump" class="plain">回看接点在两张原扫上的位置</button>';
+  } else if(item.kind==='splice-arrival'){
+    const r=p.reading, v=r?.verification;
+    content=statusPanel(decisionText[p.status]||p.status,p.reason,
+      {'累计秒':r?.seconds,'台站时刻':r?.clock,'波段':r?.phase,'偏转 / mm':r?.offset_mm,'确认到 / s':r?.confirmed_to,
+       '跨越接点':r? (r.crosses_junction?'是':'否') : undefined,
+       '单原扫核对':v ? (v.status==='entered_single_scan' ? '已证实 · '+v.scan_title : v.status==='within_single_scan' ? '无需跨接' : '无单扫证实') : undefined})+
+      (r?'<button type="button" id="splice-arrival-jump" class="plain">回到原扫读签点</button>':'')+
+      (r&&r.crosses_junction&&v?.onset_clock ? '<p class="readout">证实原扫 '+esc(v.scan_title)+' 内 '+esc(v.onset_clock)+'（本纸尺 '+fixed(v.onset_home_seconds)+' s）起，持续到 '+fixed(v.confirmed_home_seconds)+' s。</p>' : '');
   } else if(item.kind==='trace'){
     content=cards({'可读原迹':percent(p.summary.readable_fraction),'断笔段':p.summary.gaps,'首点 / s':p.summary.first,'末点 / s':p.summary.last,'峰峰值 / mm':p.summary.peak_to_peak_mm})+
       '<canvas class="spark" width="1000" height="150" id="trace-wave"></canvas>';
@@ -519,6 +575,22 @@ function paintResult(){
       {'数值差异数':finding.differences.length,'图像附件数':finding.images.length})+rawDetails(finding);
   });
   if($('#source-jump'))$('#source-jump').onclick=()=>sourceJump(item);
+  if($('#splice-arrival-jump'))$('#splice-arrival-jump').onclick=()=>busy(null,async()=>{
+    const r=item.payload.reading, targetScan=r.source_scan || item.scan_id;
+    if(targetScan!==store.focus.scan.id) await chooseScan(targetScan);
+    showSpot(r.source_pixel,'读签来源 X '+fixed(r.source_pixel.x)+'  Y '+fixed(r.source_pixel.y));
+  });
+  if($('#splice-jump'))$('#splice-jump').onclick=()=>busy($('#splice-jump'),()=>spliceJunctionJump(item));
+  if($('#splice-reselect'))$('#splice-reselect').onclick=()=>busy($('#splice-reselect'),async()=>{
+    const station=Number($('#splice-candidate').value);
+    const settings=item.payload.settings;
+    const data={...settings,window:settings.window,
+      first_trace:item.payload.first.trace,second_trace:item.payload.second.trace,junction_seconds:station};
+    const record=await api(scanURL('/tools/splice'),{method:'POST',data});
+    await refreshFocus({keepTool:true});
+    await loadResult(record.id);
+    toast('已按所选接点重新拼接');
+  });
   const plot=$('#trace-wave');
   if(plot) drawWave(plot,p.samples);
   const comparison=$('[data-probe-compare]');
@@ -550,6 +622,36 @@ async function compareAt(item,image,event){
   const a=result.sources.a,b=result.sources.b;
   $('#compare-sample').innerHTML=statusPanel('原图位置',fixed(result.seconds)+' s · '+fixed(result.mm)+' mm',
     {'原扫 A':fixed(a.pixel.x)+', '+fixed(a.pixel.y),'A 原墨':a.eligible?'可查':'无原扫','原扫 B':fixed(b.pixel.x)+', '+fixed(b.pixel.y),'B 原墨':b.eligible?'可查':'无原扫'});
+}
+function spliceCandidates(item){
+  const rows=item.payload.candidates || [];
+  if(!rows.length) return '';
+  const chosen=item.payload.junction?.station_seconds;
+  const options=rows.map(c=>'<option value="'+c.station_seconds+'"'+(Math.abs(c.station_seconds-chosen)<1e-9?' selected':'')+'>'
+    +fixed(c.station_seconds,3)+' s · 错位 '+fixed(c.offset_mm,3)+' mm · 清楚度 '+fixed(c.clarity,3)
+    +(c.direction_change_deg==null?'':' · 笔向 '+fixed(c.direction_change_deg,2)+'°')+'</option>').join('');
+  return '<div class="splice-pick"><label class="field">可用接点（'+rows.length+' 个，按取舍偏好排序）<select id="splice-candidate">'+options+'</select></label>'
+    +'<button type="button" id="splice-reselect" class="plain">用所选接点重新拼接</button></div>';
+}
+async function spliceJunctionJump(item){
+  const station=item.payload.junction.station_seconds;
+  const result=await api('/api/results/'+item.id+'/splice-probe',{method:'POST',data:{station_seconds:station}});
+  const a=result.sources.a,b=result.sources.b;
+  $('#compare-sample').innerHTML=statusPanel('接点台站 '+fixed(result.station_seconds)+' s','',
+    {'前一张':a.title,'前一张原像素':fixed(a.pixel.x)+', '+fixed(a.pixel.y),'前一张原墨':a.eligible?'可查':'无原扫（'+a.status+'）',
+     '后一张':b.title,'后一张本纸尺 / s':fixed(b.home_seconds),'后一张原像素':fixed(b.pixel.x)+', '+fixed(b.pixel.y),
+     '后一张原墨':b.eligible?'可查':'无原扫（'+b.status+'）'})
+    +'<button type="button" id="goto-a" class="plain">打开前一张接点</button> '
+    +'<button type="button" id="goto-b" class="plain">打开后一张接点</button>';
+  $('#goto-a').onclick=()=>busy(null,async()=>{await chooseScan(a.scan); showSpot(a.pixel,'前一张接点 X '+fixed(a.pixel.x)+' Y '+fixed(a.pixel.y));});
+  $('#goto-b').onclick=()=>busy(null,async()=>{await chooseScan(b.scan); showSpot(b.pixel,'后一张接点 X '+fixed(b.pixel.x)+' Y '+fixed(b.pixel.y));});
+}
+function showSpot(pixel,label){
+  setLayer('original');
+  const cross=$('#selection-overlay');
+  cross.innerHTML='<circle cx="'+pixel.x+'" cy="'+pixel.y+'" r="9"/>';
+  $('#coordinate').textContent=label;
+  $('#image-space').scrollIntoView({block:'nearest',behavior:'smooth'});
 }
 
 let editorCallback;

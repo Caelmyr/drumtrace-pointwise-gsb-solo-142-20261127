@@ -115,7 +115,7 @@ def _pending(db: Database, scans: list[dict]) -> dict:
     counts = Counter()
     queue = []
     for scan in scans:
-        results = db.results(scan["id"], ("arrival",), detail=True)
+        results = db.results(scan["id"], ("arrival", "splice-arrival"), detail=True)
         last = db.latest_reviews(scan["id"])
         checked = {row["result_id"]: row for row in last}
         for item in results:

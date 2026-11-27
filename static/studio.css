@@ -125,3 +125,6 @@ dialog .section-head{margin-bottom:16px}
 @media(max-width:590px){.masthead{padding:0 10px;gap:12px}.masthead nav{gap:3px}.masthead nav button{padding:0 8px;font-size:12px}.connection{display:none}.brand svg{width:28px;height:28px}.brand{font-size:12px}.layout{display:block}.library{padding:10px 12px;border-bottom:1px solid var(--line)}.library-heading{margin-bottom:7px}.library-actions{margin-bottom:8px}.scan-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));max-height:150px;overflow:auto}.center{padding:16px 10px 12px}.viewer{padding:8px;min-height:170px}.viewer-footer{font-size:9px}.scan-heading h2{font-size:26px}}
 
 .source-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:end}
+.splice-pick{display:flex;gap:8px;align-items:flex-end;margin:10px 0;flex-wrap:wrap}
+.splice-pick .field{flex:1 1 220px;margin:0}
+.splice-pick button{min-height:35px}

@@ -81,6 +81,13 @@ def csv_of_result(result: dict) -> bytes | None:
             ((index, row["luma"], row["cast"], row["sampled_fraction"], row["status"])
              for index, row in enumerate(body["patches"], start=1)),
         )
+    if kind == "splice":
+        return csv_bytes(
+            ["station_seconds", "mm", "raw_x", "raw_y", "source_scan", "home_seconds", "confidence", "evidence"],
+            ((sample["seconds"], sample["mm"], sample["pixel"]["x"], sample["pixel"]["y"],
+              sample.get("scan", ""), sample.get("home_seconds", ""), sample["confidence"], sample["state"])
+             for sample in body["merged"]["samples"]),
+        )
     return None
 
 

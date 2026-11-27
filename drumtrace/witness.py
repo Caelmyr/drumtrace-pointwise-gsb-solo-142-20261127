@@ -15,6 +15,7 @@ TITLES = {
     "board": "裁片复核板", "band": "纸带导览", "rectify": "校正副本",
     "signal": "振幅复算", "cutout": "放大取读", "tonal": "扫描灰阶校验", "outline": "纸边取景",
     "restoration": "褪色校读", "landmarks": "刻痕套准", "spectrum": "波谱读片", "paper-findings": "纸况巡检", "dossiers": "见证卡",
+    "splice": "双扫换片拼接", "splice-arrival": "拼接到时读签",
 }
 DECISIONS = ("confirmed", "unreadable", "return")
 PAPER_KEYS = ("id", "kind", "region")
@@ -103,7 +104,7 @@ def review(db: Database, record: dict, body: Any) -> dict:
     candidate = read_review(body)
     if candidate["decision"] == "confirmed":
         need_current(db, record)
-        require(record["kind"] != "arrival" or record["payload"]["can_enter"],
+        require(record["kind"] not in ("arrival", "splice-arrival") or record["payload"]["can_enter"],
                 "这张读签缺少可登记到时，不能确认")
     return db.review(record["id"], candidate)
 
@@ -120,6 +121,10 @@ def summarize(record: dict) -> dict:
     body = record["payload"]
     if kind == "arrival":
         keys = ["settings", "reference", "reading", "status", "can_enter"]
+    elif kind == "splice-arrival":
+        keys = ["settings", "reference", "reading", "status", "can_enter"]
+    elif kind == "splice":
+        keys = ["settings", "clock_offset_seconds", "coverage", "candidate_count", "junction", "merged"]
     elif kind == "trace":
         keys = ["lane", "summary", "gaps"]
     elif kind == "compare":

@@ -6,7 +6,8 @@ from typing import Any
 from PIL import Image
 
 from . import (arrival, bands, cards, compare, conform, cutouts, dossiers, landmarks, marks, outline, packets,
-               paper_findings, profile, replay, restoration, signal_review, spectrum, ticks, tonal, trace, witness)
+               paper_findings, profile, replay, restoration, signal_review, spectrum, splice, ticks, tonal, trace,
+               witness)
 from .catalog import Catalog
 from .database import Database
 from .digitize import jpeg, png, thumbnail
@@ -28,6 +29,7 @@ TOOLS = {
     "rectify": "校正副本", "paper-findings": "纸况巡检", "restoration": "褪色原图校读",
     "cutout": "放大取读", "signal": "振幅复算", "dossiers": "读签见证卡",
     "tonal": "扫描灰阶校验", "outline": "纸边取景", "spectrum": "波谱读片", "landmarks": "刻痕套准",
+    "splice": "双扫换片拼接", "splice-arrival": "拼接到时读签",
 }
 ASSET_FIELDS = {"preview": ("preview_digest", "image/png"), "density": ("density_digest", "image/png"),
                 "pdf": ("pdf_digest", "application/pdf")}
@@ -179,6 +181,7 @@ class Workbench:
             "signal": self._signal, "cutout": self._cutout, "restoration": self._restore,
             "paper-findings": self._paper_findings, "tonal": self._tonal, "outline": self._outline,
             "dossiers": self._dossiers, "spectrum": self._spectrum, "landmarks": self._landmarks,
+            "splice": self._splice, "splice-arrival": self._splice_arrival,
         }
         if tool not in operations:
             raise Missing("工作工具", tool)
@@ -256,6 +259,69 @@ class Workbench:
         result = Computation("landmarks", data, [context.source(paper=True), other.source(paper=True)])
         result.include_image(self.db, blended)
         return result.include_image(self.db, difference, field="density_digest")
+
+    def _splice_traces(self, context: Context, body: dict) -> tuple[Context, dict, dict]:
+        plan = splice.SplicePlan.read(body)
+        first_trace = self.saved_trace(context, {"trace": body.get("first_trace")})
+        second_context = self.context(plan.second_id)
+        require(second_context.scan["collection_id"] == context.scan["collection_id"], "两张原扫需在同一馆藏组内")
+        second_trace = self.db.result(identifier(body.get("second_trace"), "后一张描迹"), "trace")
+        require(second_trace["scan_id"] == plan.second_id, "后一张描迹不属于所选的后一张原扫")
+        witness.need_current(self.db, second_trace)
+        return second_context, first_trace, second_trace
+
+    def _splice(self, context: Context, body: dict) -> Computation:
+        plan = splice.SplicePlan.read(body)
+        second_context, first_trace, second_trace = self._splice_traces(context, body)
+        selected = body.get("junction_seconds")
+        junction = real(selected, "选定接点秒", -86400, 172800) if selected not in (None, "") else None
+        data, art = splice.build_splice(context, second_context, first_trace, second_trace, plan, junction)
+        sources = [context.source(scale=True, grid=True, paper=True),
+                   second_context.source(scale=True, grid=True, paper=True)]
+        return Computation("splice", data, sources, "双扫换片拼接").include_image(self.db, art)
+
+    def _splice_arrival(self, context: Context, body: dict) -> Computation:
+        splice_id = identifier(body.get("splice"), "换片拼接")
+        record = self.db.result(splice_id, "splice")
+        require(record["scan_id"] == context.scan["id"], "拼接成果不属于当前原扫")
+        witness.need_current(self.db, record)
+        payload = record["payload"]
+        first_trace = self.db.result(payload["first"]["trace"], "trace")
+        second_context = self.context(payload["second"]["scan"])
+        second_trace = self.db.result(payload["second"]["trace"], "trace")
+        shift = payload["clock_offset_seconds"]
+        traces = {
+            first_trace["scan_id"]: {**first_trace, "_shift": 0.0, "_title": payload["first"]["title"]},
+            second_trace["scan_id"]: {**second_trace, "_shift": shift, "_title": payload["second"]["title"]},
+        }
+        scales = {context.scan["id"]: context.scale(), second_context.scan["id"]: second_context.scale()}
+        reader = arrival.Reading.read(body)
+        looked = splice.pick_splice(payload["merged"], traces, scales, reader, context.scale())
+        sources = witness.next_source(self.db, record, splice_id)
+        return Computation("splice-arrival", looked, sources, reader.label)
+
+    def splice_probe(self, id: str, payload: Any) -> dict:
+        item = self.db.result(id, "splice")
+        witness.need_current(self.db, item)
+        value = obj(payload, "接点回看")
+        station = real(value.get("station_seconds"), "接点台站秒", -86400, 172800)
+        body = item["payload"]
+        require(abs(body["junction"]["station_seconds"] - station) <= 1e-6, "只支持回看当前保存的接点")
+        outcome = {"station_seconds": station, "sources": {}}
+        for label, side, info in (
+            ("a", body["junction"]["left"], body["first"]),
+            ("b", body["junction"]["right"], body["second"]),
+        ):
+            scale_ctx = self.context(info["scan"])
+            point = Point(**side["pixel"])
+            physical = marks.point_evidence(scale_ctx.image, scale_ctx.annotations, point.x, point.y, blended=True)
+            outcome["sources"][label] = {
+                "scan": info["scan"], "title": info["title"],
+                "pixel": point.serial(), "home_seconds": side["home_seconds"],
+                "mm": side["mm"], "clock": side["clock"], "status": physical["state"],
+                "eligible": physical["state"] == "observed", "linked_marks": physical["masks"],
+            }
+        return outcome
 
     def landmarks_probe(self, id: str, payload: Any) -> dict:
         item = self.db.result(id, "landmarks")
