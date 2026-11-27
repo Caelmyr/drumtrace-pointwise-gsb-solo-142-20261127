@@ -282,6 +282,12 @@ def compare_probe(id):
     return jsonify(workspace().compare_probe(id, document()))
 
 
+@api.post("/results/<id>/print-check")
+def print_check(id):
+    _, data = upload("file", MAX_FILE)
+    return jsonify(workspace().print_check(id, request.form.to_dict(), data))
+
+
 def create_app(data: str | Path | None = None) -> Flask:
     archive_dir = Path(data or os.environ.get("DRUMTRACE_DATA", HOME / "runtime-data"))
     app = Flask(__name__, static_folder=str(HOME / "static"), static_url_path="/static")

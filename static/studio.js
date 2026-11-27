@@ -224,13 +224,18 @@ function toolForm(key) {
   if (key === 'board') {
     const small = normalBounds('cutout');
     const regionText = [small.left,small.top,small.right,small.bottom].join(' ');
-    return operatorForm('填写一到八片原图裁幅。实尺印刷采用扫描双轴 DPI，图板留校核尺。',
+    return operatorForm('填写一到八片原图裁幅。实尺印刷采用扫描双轴 DPI，图板留校核尺。夹槽排版限两片裁框：填两个槽的实尺宽高，两片各在自己的槽里居中，同向右转同一角度按一比一放入。',
       field('name','图板名','Archive proof','text','required') +
       textarea('regions','每行左 上 右 下 / px',regionText) +
       select('paper','纸张',['A4','Letter'],'A4') + select('orientation','方向',[['landscape','横版'],['portrait','竖版']],'landscape')+
       select('fitting','图版比例',[['indexed','索引缩图'],['actual','原件实尺']],'indexed')+
       '<div class="fields">' + field('density','DPI',144) + field('margin_mm','装订边 / mm',12) + '</div>' +
-      field('proof_mm','校核尺 / mm',30) + submit('制作复核板'));
+      field('proof_mm','校核尺 / mm',30) +
+      select('slot_strategy','夹槽排版',[['','不入槽'],['least','入槽 · 少转'],['roomy','入槽 · 宽边']],'') +
+      block('两槽实尺 / mm（入槽时填）',
+        field('slot1_w','槽一 宽',280)+field('slot1_h','槽一 高',60)+
+        field('slot2_w','槽二 宽',280)+field('slot2_h','槽二 高',60), true) +
+      submit('制作复核板'));
   }
   if (key === 'dossiers') {
     const signed = store.focus.results.filter(row => row.kind === 'arrival' && row.validity.current);
@@ -309,7 +314,15 @@ async function runTool(key,form) {
   if (key==='spectrum') data.frequency=interval(value,'frequency');
   if (key==='landmarks') data.points=parseRows(value.points,['ax','ay','bx','by']).map(p=>({a:{x:p.ax,y:p.ay},b:{x:p.bx,y:p.by}}));
   if (key==='compare' || key==='rectify') Object.assign(data,{time:interval(value,'time'),amplitude:interval(value,'amplitude')});
-  if (key==='board') data.regions=parseRows(value.regions,['left','top','right','bottom']);
+  if (key==='board') {
+    data.regions=parseRows(value.regions,['left','top','right','bottom']);
+    if(value.slot_strategy){
+      data.fitting='actual';
+      data.slots={strategy:value.slot_strategy,
+        first:{width_mm:value.slot1_w,height_mm:value.slot1_h},
+        second:{width_mm:value.slot2_w,height_mm:value.slot2_h}};
+    }
+  }
   const record=await api(scanURL('/tools/'+key),{method:'POST',data});
   await refreshFocus({keepTool: true});
   await loadResult(record.id);
@@ -495,6 +508,12 @@ function paintResult(){
     content=cards({'待核对格':p.watch_cells,'原扫覆盖':percent(p.global.observed_fraction),'全白':percent(p.global.white_clip),'全黑':percent(p.global.black_clip)});
   } else if(item.kind==='board'){
     content=cards({'图板尺寸 / mm':p.expected_mm.join(' × '),'原扫裁片数':p.tiles.length,'标尺 / mm':p.measurement_bar.millimeters});
+    if(p.layout?.kind==='clamped_slots'){
+      content+=cards({'入槽策略':p.layout.strategy==='least'?'少转':'宽边','共同右转角 / °':p.layout.rotation_deg,
+        '最窄剩余边 / mm':p.layout.narrowest_margin_mm,'排版':p.layout.arrangement==='row'?'左右并槽':'上下叠槽',
+        '少转候选 / °':p.layout.candidates?.least,'宽边候选 / °':p.layout.candidates?.roomy});
+      content+=printCheckPanel(item);
+    }
   } else if(item.kind==='measures'){
     content=cards({'可读原迹':percent(p.observed_fraction),'连续段数':p.continuous_runs,'覆盖 / s':p.observed_seconds,'峰峰值 / mm':p.peak_to_peak_mm,'中位振幅':p.center_mm});
   } else if(item.kind==='compare'){
@@ -513,6 +532,7 @@ function paintResult(){
     (latest?'<p class="readout">最近复核 '+esc(decisionText[latest.decision]+' · '+latest.reviewer+' · '+latest.reason)+'</p>':'')+
     '<div id="compare-sample"></div>'+rawDetails(summary);
   $('#review-button').onclick=()=>reviewDialog(item);
+  wirePrintCheck(item);
   $('#replay-button').onclick=event=>busy(event.currentTarget,async ()=>{
     const finding=await api('/api/results/'+item.id+'/replay',{method:'POST',data:{}});
     $('#compare-sample').innerHTML=statusPanel(finding.valid?'快照回算一致':'回算发现差异','',
@@ -523,6 +543,65 @@ function paintResult(){
   if(plot) drawWave(plot,p.samples);
   const comparison=$('[data-probe-compare]');
   if(comparison)comparison.onclick=event=>busy(null,()=>compareAt(item,comparison,event));
+}
+function printCheckPanel(item){
+  const rows=item.payload.tiles.map((tile,i)=>[String(i+1),'片 '+(i+1)+' · 横臂 '+fixed(tile.ruler?.arm_a_mm,2)+' mm · 纵臂 '+fixed(tile.ruler?.arm_b_mm,2)+' mm']);
+  return '<div class="print-check" id="print-check"><h4>印样实尺核对</h4>'+
+    '<p class="hint">选平扫回来的整页印样 PNG，填实际量到的纸幅宽高，再在印样上按 ①直角顶点 → ②横臂端 → ③纵臂端 点三个对应点，核这两段尺长和夹角都与原裁框一致。</p>'+
+    '<form id="print-check-form"><div class="fields">'+
+    '<label class="field">整页印样 PNG<input name="file" type="file" accept="image/png" required></label>'+
+    field('paper_width_mm','实量纸宽 / mm',item.payload.expected_mm[0],'number','step="any" required')+
+    field('paper_height_mm','实量纸高 / mm',item.payload.expected_mm[1],'number','step="any" required')+
+    select('piece','核对片',rows,'1')+'</div>'+
+    '<div class="print-stage" id="print-stage" hidden><img id="print-image" alt="整页印样"><svg id="print-overlay" aria-hidden="true"></svg></div>'+
+    '<div class="tool-actions"><button type="button" class="plain" id="print-reset">重点三点</button><span class="hint" id="print-clicks">先选印样 PNG。</span></div>'+
+    submit('核对这片印样')+'</form><div id="print-check-output"></div></div>';
+}
+function wirePrintCheck(item){
+  const form=$('#print-check-form');
+  if(!form)return;
+  const stage=$('#print-stage'), img=$('#print-image'), overlay=$('#print-overlay'), clicks=$('#print-clicks');
+  const labels=['①','②','③'];
+  let points=[];
+  function redraw(){
+    const unit=Math.max(img.naturalWidth||1,img.naturalHeight||1);
+    overlay.innerHTML=points.map((p,i)=>'<circle cx="'+p.x+'" cy="'+p.y+'" r="'+(unit*.007)+'" stroke-width="'+(unit*.002)+'"/>'+
+      '<text x="'+(p.x+unit*.012)+'" y="'+(p.y-unit*.008)+'" font-size="'+(unit*.022)+'">'+labels[i]+'</text>').join('');
+    clicks.textContent=form.elements.file.files.length?
+      (points.length<3?'已点 '+points.length+' / 3 点，继续点 '+(labels[points.length]||'')+'。':'三点已齐，可提交核对。'):'先选印样 PNG。';
+  }
+  form.elements.file.onchange=()=>{
+    points=[];
+    const file=form.elements.file.files[0];
+    if(!file){stage.hidden=true;redraw();return;}
+    img.onload=()=>{stage.hidden=false;overlay.setAttribute('viewBox','0 0 '+img.naturalWidth+' '+img.naturalHeight);redraw();};
+    img.src=URL.createObjectURL(file);
+  };
+  img.onclick=event=>{
+    if(points.length>=3)return;
+    const rect=img.getBoundingClientRect();
+    points.push({x:(event.clientX-rect.left)/rect.width*img.naturalWidth,
+                 y:(event.clientY-rect.top)/rect.height*img.naturalHeight});
+    redraw();
+  };
+  $('#print-reset').onclick=()=>{points=[];redraw();};
+  form.onsubmit=event=>{
+    event.preventDefault();
+    busy(event.submitter,async ()=>{
+      if(points.length!==3)throw Error('请先在印样上点三个对应点');
+      const body=new FormData(form);
+      body.set('vertex_x',points[0].x);body.set('vertex_y',points[0].y);
+      body.set('arm_a_x',points[1].x);body.set('arm_a_y',points[1].y);
+      body.set('arm_b_x',points[2].x);body.set('arm_b_y',points[2].y);
+      const report=await api('/api/results/'+item.id+'/print-check',{method:'POST',file:body});
+      const arms=report.arms;
+      $('#print-check-output').innerHTML=statusPanel(report.verdict==='actual_scale_ok'?'可按实尺核':'不能按实尺核',report.note,
+        {'横臂尺长 / mm':fixed(arms.arm_a.measured_mm,2)+'（应 '+fixed(arms.arm_a.expected_mm,2)+'）',
+         '纵臂尺长 / mm':fixed(arms.arm_b.measured_mm,2)+'（应 '+fixed(arms.arm_b.expected_mm,2)+'）',
+         '夹角 / °':fixed(arms.angle.measured_deg,2),'页幅':report.page.ok?'相符':'不符',
+         '印样像素':report.print_pixels.join(' × ')})+rawDetails(report);
+    });
+  };
 }
 function drawWave(canvas,samples) {
   const context=canvas.getContext('2d'), w=canvas.width,h=canvas.height;

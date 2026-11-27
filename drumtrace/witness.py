@@ -125,7 +125,7 @@ def summarize(record: dict) -> dict:
     elif kind == "compare":
         keys = ["plane", "effective_offset_seconds", "summary"]
     elif kind == "board":
-        keys = ["settings", "expected_mm", "tiles", "measurement_bar"]
+        keys = ["settings", "expected_mm", "tiles", "measurement_bar", "layout"]
     elif kind == "image-audit":
         keys = ["config", "global", "watch_cells"]
     elif kind == "ticks":

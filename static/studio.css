@@ -120,6 +120,15 @@ dialog .section-head{margin-bottom:16px}
 .toast{background:#234a39;color:#f6efde;border:1px solid #49745a;border-radius:7px;padding:10px 13px;box-shadow:0 4px 20px #2e372933}
 .toast.error{background:#783b31;border-color:#af6452}
 .spark{display:block;width:100%;height:auto}
+.print-check{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.print-check h4{margin-bottom:6px}
+.print-check .hint{font-size:12px;color:#5f6a5d;margin-bottom:10px}
+.print-stage{position:relative;margin:6px 0 10px;line-height:0;border:1px solid #d4cdb8;border-radius:5px;background:#ede7d6;overflow:hidden}
+.print-stage img{display:block;width:100%;cursor:crosshair;user-select:none;-webkit-user-drag:none}
+.print-stage svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.print-stage circle{fill:#b4432f55;stroke:#b4432f}
+.print-stage text{fill:#223f35;font-weight:700;paint-order:stroke;stroke:#f4f0e6;stroke-width:3}
+#print-clicks{align-self:center;margin:0}
 @media(max-width:1250px){.layout{grid-template-columns:194px minmax(0,1fr) 271px}.segments button{padding:4px 8px}.library,.tools{padding-left:12px;padding-right:12px}.fields.four{grid-template-columns:1fr 1fr}}
 @media(max-width:960px){.layout{grid-template-columns:170px minmax(0,1fr)}.tools{grid-column:2;border-left:0;border-top:1px solid var(--line);padding:16px 22px}.library{grid-row:1 / span 2}.viewer{min-height:218px}.center{padding-bottom:15px}.tool-panel form>.primary,.tool-panel .wide{width:auto}.fields.four{grid-template-columns:repeat(4,1fr)}}
 @media(max-width:590px){.masthead{padding:0 10px;gap:12px}.masthead nav{gap:3px}.masthead nav button{padding:0 8px;font-size:12px}.connection{display:none}.brand svg{width:28px;height:28px}.brand{font-size:12px}.layout{display:block}.library{padding:10px 12px;border-bottom:1px solid var(--line)}.library-heading{margin-bottom:7px}.library-actions{margin-bottom:8px}.scan-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));max-height:150px;overflow:auto}.center{padding:16px 10px 12px}.viewer{padding:8px;min-height:170px}.viewer-footer{font-size:9px}.scan-heading h2{font-size:26px}}

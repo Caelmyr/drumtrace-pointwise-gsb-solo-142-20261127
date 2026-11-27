@@ -6,10 +6,11 @@ from typing import Any
 from PIL import Image
 
 from . import (arrival, bands, cards, compare, conform, cutouts, dossiers, landmarks, marks, outline, packets,
-               paper_findings, profile, replay, restoration, signal_review, spectrum, ticks, tonal, trace, witness)
+               paper_findings, printcheck, profile, replay, restoration, signal_review, spectrum, ticks, tonal,
+               trace, witness)
 from .catalog import Catalog
 from .database import Database
-from .digitize import jpeg, png, thumbnail
+from .digitize import digitize, jpeg, png, thumbnail
 from .errors import Missing, require
 from .grid import Grid, color_sample, diagnostic, prepare
 from .scale import PlateScale, read_probe
@@ -363,6 +364,12 @@ class Workbench:
         mm = real(value.get("mm"), "比绘振幅", plane.amplitude.start, plane.amplitude.stop)
         return compare.locate(self.context(item["scan_id"]).comparison_tuple(),
                               self.context(second).comparison_tuple(), plane, seconds, mm)
+
+    def print_check(self, id: str, form: dict, data: bytes) -> dict:
+        item = self.db.result(id, "board")
+        decoded = digitize(data)
+        report = printcheck.verify(item["payload"], decoded.raster, printcheck.Reading.read(form))
+        return {"result": id, "board": item["name"], **report}
 
     def packet(self, scan_id: str, body: Any) -> tuple[bytes, dict]:
         return packets.make(self.db, self.db.scan(scan_id), body)
