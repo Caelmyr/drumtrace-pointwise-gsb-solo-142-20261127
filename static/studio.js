@@ -9,7 +9,8 @@ const kindLabel = {
   trace:'纸道描迹', arrival:'到时读签', measures:'区间量读', signal:'振幅复算',
   ticks:'秒齿巡检', 'image-audit':'扫描质检', 'paper-findings':'纸况巡检',
   restoration:'褪色原图校读', compare:'复扫比绘', rectify:'纸带校正', cutout:'放大取读',
-  board:'裁片复核板', dossiers:'读签见证卡', tonal:'扫描灰阶校验', outline:'纸边取景', spectrum:'波谱读片', landmarks:'刻痕套准',
+  board:'裁片复核板', dossiers:'读签见证卡', tonal:'扫描灰阶校验', outline:'纸边取景', spectrum:'波谱读片',
+  landmarks:'刻痕套准', 'period-lock':'跨缺对周',
 };
 const optionsOrder = Object.entries(kindLabel);
 const decisionText = {entered:'可登记',recheck:'待复查',check_quiet:'基线窗待复查',confirmed:'已确认',return:'待补',unreadable:'不可读'};
@@ -205,6 +206,21 @@ function toolForm(key) {
       intervalFields('frequency','频段 / Hz',.1,7.5) + field('frame_seconds','谱窗 / s',2) + field('overlap','重合比例',.5) +
       select('taper','加窗',[['hann','Hann'],['blackman','Blackman'],['box','矩形窗']],'hann') + submit('保存波谱读片'));
   }
+  if (key === 'period-lock') {
+    const pointBlock = (target,label) => block(label,
+      '<div class="tool-actions">' + pickPoint('point',target,'在原图点读') + '</div>' +
+      field(target+'_x','X','','number','required') + field(target+'_y','Y','','number','required'));
+    return operatorForm('在缺扫前后两个小窗里各点两个相邻的向上峰（按走时先后）。按读秒误差和周期上下限同时对合四峰，再用原墨振幅在分周秒窗逐整周量读。',
+      traceSelect() +
+      pointBlock('p1','前窗 · 第一个向上峰') + pointBlock('p2','前窗 · 相邻向上峰') +
+      pointBlock('p3','后窗 · 第一个向上峰') + pointBlock('p4','后窗 · 相邻向上峰') +
+      field('max_error','最大读秒误差 / s',.05) +
+      intervalFields('period','周期上下限 / s',.2,5) +
+      field('mechanical_period','档头机械周期 / s（可留空）','','number') +
+      intervalFields('window','分周秒窗 / s',phaseWindow[2],phaseWindow[3]) +
+      select('preference','采用方案',[['image','尽量贴四处原像读数'],['mechanism','尽量贴档头机械周期']],'image') +
+      submit('对合并分周'));
+  }
   if (key === 'landmarks') {
     const rows = store.scans.filter(s => s.id !== scan.id && s.collection_id === scan.collection_id);
     return operatorForm('用两张复扫可辨认的同名刻痕，将复扫图套到当前原图。裁片中的失去原扫区域会呈现不同颜色。',
@@ -305,8 +321,13 @@ async function runTool(key,form) {
   let data = {...value,region:box,area:box,window:box};
   if (key==='trace') data.anchors=parseRows(value.anchors,['x','y']);
   if (key==='arrival') Object.assign(data,{quiet:interval(value,'quiet'),search:interval(value,'search')});
-  if (key==='measures' || key==='signal' || key==='spectrum') data.window=interval(value,'window');
+  if (key==='measures' || key==='signal' || key==='spectrum' || key==='period-lock') data.window=interval(value,'window');
   if (key==='spectrum') data.frequency=interval(value,'frequency');
+  if (key==='period-lock') {
+    data.period=interval(value,'period');
+    data.points=['p1','p2','p3','p4'].map(prefix=>position(value,prefix));
+    if (value.mechanical_period === null) delete data.mechanical_period;
+  }
   if (key==='landmarks') data.points=parseRows(value.points,['ax','ay','bx','by']).map(p=>({a:{x:p.ax,y:p.ay},b:{x:p.bx,y:p.by}}));
   if (key==='compare' || key==='rectify') Object.assign(data,{time:interval(value,'time'),amplitude:interval(value,'amplitude')});
   if (key==='board') data.regions=parseRows(value.regions,['left','top','right','bottom']);
@@ -478,7 +499,7 @@ function paintResult(){
   const out=$('#result-output'), item=store.result, p=item?.payload;
   if(!item){out.innerHTML='<p class="empty">在右侧工具中保存结果后，可在这里复核与下载。</p>';return;}
   const url='/api/results/'+item.id+'/asset/';
-  const canCSV=['trace','ticks','compare','image-audit','signal','tonal'].includes(item.kind);
+  const canCSV=['trace','ticks','compare','image-audit','signal','tonal','period-lock'].includes(item.kind);
   const links = (canCSV ? '<a class="button plain" href="'+url+'csv">表格 CSV</a>' : '') +
     (p.preview_digest ? '<a class="button plain" href="'+url+'preview?download=1">预览 PNG</a>' : '') +
     (p.density_digest ? '<a class="button plain" href="'+url+'density?download=1">诊断 PNG</a>' : '') +
@@ -499,6 +520,23 @@ function paintResult(){
     content=cards({'可读原迹':percent(p.observed_fraction),'连续段数':p.continuous_runs,'覆盖 / s':p.observed_seconds,'峰峰值 / mm':p.peak_to_peak_mm,'中位振幅':p.center_mm});
   } else if(item.kind==='compare'){
     content=cards({'同覆盖像素':p.summary.joint_pixels,'只有 A':p.summary.a_only_pixels,'只有 B':p.summary.b_only_pixels,'强差异':percent(p.summary.difference_fraction)});
+  } else if(item.kind==='period-lock'){
+    const fit=p.adopted_fit, largest=p.cycle_summary.largest_full_cycle;
+    const basis={image:'贴原像读数',mechanism:'贴机械周期'}[p.adopted_basis] || p.adopted_basis;
+    content=cards({'采用方案':basis,'周期 / s':fit.period_seconds,'首峰时刻 / s':fit.first_peak_seconds,
+      '两窗相隔整周':fit.cycle_count,'最大读差 / s':fit.max_residual_seconds,
+      '可测整周':p.cycle_summary.cycles_measured,'待核整周':p.cycle_summary.cycles_pending,
+      '连续整周最大峰峰值 / mm':p.summary.largest_peak_to_peak_mm});
+    if(largest){
+      content += statusPanel('有连续原墨的最大峰峰值整周','第 '+largest.index+' 周 · '+fixed(largest.start_seconds)+' s 到 '+fixed(largest.stop_seconds)+' s',
+        {'峰峰值 / mm':largest.peak_to_peak_mm,
+         '高点原像 X':fixed(largest.high_pixel.x,1),'高点原像 Y':fixed(largest.high_pixel.y,1),
+         '低点原像 X':fixed(largest.low_pixel.x,1),'低点原像 Y':fixed(largest.low_pixel.y,1),
+         '周起点原图 X':fixed(largest.start_pixel.x,1),'周起点原图 Y':fixed(largest.start_pixel.y,1),
+         '周终点原图 X':fixed(largest.stop_pixel.x,1),'周终点原图 Y':fixed(largest.stop_pixel.y,1)});
+    } else {
+      content += statusPanel('没有一整周具备连续原墨','分周结果全部待核，详见原始数据中的 cycles。');
+    }
   } else{
     const labels={ticks:'时齿',possible_gaps:'待核断齿',median_spacing:'中位齿距 / s',bands:'纸带',shown:'待核纸况',observed_fraction:'原扫覆盖',included:'可复核',peaks:'峰数',energy_mm2s:'平方振幅积分',image_width:'宽度 / px',image_height:'高度 / px',adjusted_pixels:'校读像素',confirmed:'可登记'};
     content=cards(Object.fromEntries(Object.entries(p.summary || {}).filter(([,v])=>v==null || ['number','string','boolean'].includes(typeof v)).slice(0,6).map(([k,v])=>[labels[k]||k,v])));

@@ -81,6 +81,10 @@ def csv_of_result(result: dict) -> bytes | None:
             ((index, row["luma"], row["cast"], row["sampled_fraction"], row["status"])
              for index, row in enumerate(body["patches"], start=1)),
         )
+    if kind == "period-lock":
+        from .period_lock import csv_rows
+        table = csv_rows(body)
+        return csv_bytes(table[0], table[1:])
     return None
 
 

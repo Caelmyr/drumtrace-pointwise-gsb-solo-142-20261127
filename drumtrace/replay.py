@@ -8,7 +8,7 @@ from typing import Any
 from PIL import Image
 
 from . import (arrival, bands, cards, compare, conform, cutouts, dossiers, landmarks, outline,
-               paper_findings, profile, restoration, signal_review, spectrum, ticks, tonal, trace)
+               paper_findings, period_lock, profile, restoration, signal_review, spectrum, ticks, tonal, trace)
 from .database import Database, canonical
 from .digitize import open_raster, png
 from .errors import ArchiveError, Conflict, require
@@ -186,6 +186,10 @@ def _linked(db: Database, record: dict, first: Source, kind: str) -> Readback:
     if kind == "spectrum":
         values, preview = spectrum.process(traced, spectrum.SpectrumPlan.read(stored["settings"]))
         return Readback(values, preview)
+    if kind == "period-lock":
+        plan = period_lock.PeriodLockPlan.read(stored["settings"], *first.dimensions())
+        values, preview = period_lock.process(traced, plan, first.scale())
+        return Readback(values, preview)
     if kind == "dossiers":
         trace_record = db.result(predecessor["sources"][0]["linked"], "trace")
         ticket = dossiers.Ticket.read(stored["settings"])
@@ -200,7 +204,7 @@ def _bootstrap(db: Database, record: dict) -> Readback:
     require(bool(sources), "无来源清单可供重算")
     first = open_snapshot(db, sources[0])
     kind = record["kind"]
-    if kind in ("arrival", "measures", "signal", "spectrum", "dossiers"):
+    if kind in ("arrival", "measures", "signal", "spectrum", "dossiers", "period-lock"):
         return _linked(db, record, first, kind)
     if kind == "trace":
         return _trace(first, record["payload"])

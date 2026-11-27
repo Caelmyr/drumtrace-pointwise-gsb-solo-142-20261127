@@ -6,7 +6,8 @@ from typing import Any
 from PIL import Image
 
 from . import (arrival, bands, cards, compare, conform, cutouts, dossiers, landmarks, marks, outline, packets,
-               paper_findings, profile, replay, restoration, signal_review, spectrum, ticks, tonal, trace, witness)
+               paper_findings, period_lock, profile, replay, restoration, signal_review, spectrum, ticks, tonal,
+               trace, witness)
 from .catalog import Catalog
 from .database import Database
 from .digitize import jpeg, png, thumbnail
@@ -28,6 +29,7 @@ TOOLS = {
     "rectify": "校正副本", "paper-findings": "纸况巡检", "restoration": "褪色原图校读",
     "cutout": "放大取读", "signal": "振幅复算", "dossiers": "读签见证卡",
     "tonal": "扫描灰阶校验", "outline": "纸边取景", "spectrum": "波谱读片", "landmarks": "刻痕套准",
+    "period-lock": "跨缺对周",
 }
 ASSET_FIELDS = {"preview": ("preview_digest", "image/png"), "density": ("density_digest", "image/png"),
                 "pdf": ("pdf_digest", "application/pdf")}
@@ -179,6 +181,7 @@ class Workbench:
             "signal": self._signal, "cutout": self._cutout, "restoration": self._restore,
             "paper-findings": self._paper_findings, "tonal": self._tonal, "outline": self._outline,
             "dossiers": self._dossiers, "spectrum": self._spectrum, "landmarks": self._landmarks,
+            "period-lock": self._period_lock,
         }
         if tool not in operations:
             raise Missing("工作工具", tool)
@@ -271,6 +274,13 @@ class Workbench:
         options = spectrum.SpectrumPlan.read(body)
         data, rendering = spectrum.process(record["payload"], options)
         return Computation("spectrum", data, witness.next_source(self.db, record, record["id"])).include_image(self.db, rendering)
+
+    def _period_lock(self, context: Context, body: dict) -> Computation:
+        record = self.saved_trace(context, body)
+        plan = period_lock.PeriodLockPlan.read(body, context.scan["width"], context.scan["height"])
+        data, rendering = period_lock.process(record["payload"], plan, context.scale())
+        return Computation("period-lock", data, witness.next_source(self.db, record, record["id"])).include_image(
+            self.db, rendering)
 
     def replay(self, id: str) -> dict:
         return replay.audit(self.db, self.db.result(id))
