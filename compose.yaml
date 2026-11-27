@@ -1,0 +1,17 @@
+name: solo145-drumtrace
+services:
+  archive:
+    build: .
+    image: solo145-drumtrace:local
+    network_mode: bridge
+    ports:
+      - "127.0.0.1:${DRUMTRACE_HOST_PORT:-18445}:8080"
+    volumes:
+      - records:/records
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')"]
+      interval: 4s
+      timeout: 2s
+      retries: 15
+volumes:
+  records:
