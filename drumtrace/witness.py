@@ -130,7 +130,9 @@ def summarize(record: dict) -> dict:
         keys = ["config", "global", "watch_cells"]
     elif kind == "ticks":
         keys = ["settings", "summary"]
-    elif kind in ("band", "rectify", "signal", "cutout", "tonal", "outline", "restoration", "paper-findings", "dossiers", "spectrum", "landmarks"):
+    elif kind == "band":
+        keys = ["settings", "summary", "clamp"]
+    elif kind in ("rectify", "signal", "cutout", "tonal", "outline", "restoration", "paper-findings", "dossiers", "spectrum", "landmarks"):
         keys = ["settings", "summary"]
     else:
         keys = ["window", "minimum_mm", "maximum_mm", "observed", "peak_to_peak_mm"]

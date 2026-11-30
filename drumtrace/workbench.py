@@ -10,7 +10,7 @@ from . import (arrival, bands, cards, compare, conform, cutouts, dossiers, landm
 from .catalog import Catalog
 from .database import Database
 from .digitize import jpeg, png, thumbnail
-from .errors import Missing, require
+from .errors import ArchiveError, Missing, require
 from .grid import Grid, color_sample, diagnostic, prepare
 from .scale import PlateScale, read_probe
 from .values import Box, Interval, Point, choice, identifier, integer, obj, real, text
@@ -237,7 +237,61 @@ class Workbench:
     def _bands(self, context: Context, body: dict) -> Computation:
         selection = bands.Bands.read(body, context.scan["width"], context.scan["height"])
         outcome, art = bands.band_report(context.image, selection, context.grid(), context.annotations)
+        if body.get("clamp") is not None:
+            placement = bands.ClampPlacement.read(body.get("clamp"))
+            ticket = bands.clamp_ticket(outcome["bands"], selection.area, placement)
+            outcome["clamp"] = ticket
+            art = bands.clamp_overlay(art, selection.area, ticket)
         return Computation("band", outcome, [context.source(grid=True, paper=True)]).include_image(self.db, art)
+
+    def clamp_plan(self, scan_id: str, payload: Any) -> dict:
+        body = obj(payload, "装夹试算")
+        context = self.context(scan_id)
+        selection = bands.Bands.read(body, context.scan["width"], context.scan["height"])
+        fixture = bands.ClampFixture.read(body.get("clamp"))
+        outcome, _ = bands.band_report(context.image, selection, context.grid(), context.annotations)
+        options = bands.clamp_options(outcome["bands"], selection.area, fixture)
+        note = None
+        if not options:
+            count = len(outcome["bands"])
+            if count < bands.CLAMP_WINDOWS:
+                note = f"所查范围只读到 {count} 道，不足三道，没法同时对上"
+            else:
+                note = "这组行距与窗高下，三窗没法各恰含一道；可调行距范围或窗半高再试"
+        return {
+            "settings": selection.serial(), "fixture": fixture.serial(), "lanes": outcome["bands"],
+            "options": options, "feasible": bool(options), "note": note,
+        }
+
+    def clamp_check(self, id: str) -> dict:
+        item = self.db.result(id, "band")
+        ticket = item["payload"].get("clamp")
+        require(ticket is not None, "这份纸道导览没有夹单")
+        try:
+            context = self.context(item["scan_id"])
+        except ArchiveError:
+            return {
+                "result": id, "rescan": False, "sources_current": False, "eligible": False,
+                "problems": ["没有回扫可核对"], "windows": [],
+                "signed_eccentricity": ticket["max_eccentricity"], "max_eccentricity": None, "exceeded": False,
+            }
+        selection = bands.Bands.read(item["payload"]["settings"], context.scan["width"], context.scan["height"])
+        outcome, _ = bands.band_report(context.image, selection, context.grid(), context.annotations)
+        report = bands.clamp_recheck(outcome["bands"], ticket)
+        report.update({
+            "result": id, "rescan": True,
+            "sources_current": witness.validity(self.db, item)["current"],
+        })
+        return report
+
+    def review(self, id: str, body: Any) -> dict:
+        item = self.db.result(id)
+        candidate = witness.read_review(body)
+        if candidate["decision"] == "confirmed" and item["kind"] == "band" and item["payload"].get("clamp"):
+            report = self.clamp_check(id)
+            require(report["eligible"], "装夹复核未合格，不能签确认：" + "；".join(report["problems"]),
+                    code="clamp_review_failed", problems=report["problems"])
+        return witness.review(self.db, item, body)
 
     def _rectify(self, context: Context, body: dict) -> Computation:
         selection = bands.Rectify.read(body)

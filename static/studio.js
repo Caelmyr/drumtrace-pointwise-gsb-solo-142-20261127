@@ -239,8 +239,17 @@ function toolForm(key) {
       field('name','证据卡名','Arrival witness','text') + field('before','时标前秒',1.4) + field('after','时标后秒',2.2) +
       field('padding','取景边留 / px',14) + check('show_measure','显示标尺偏转框',true) + submit('制作见证卡'));
   }
+  if (key === 'band') {
+    return operatorForm('先找纸上近似横向的读带位置。需要装夹时填夹具行距与窗半高，试夹开单后选定一档再保存。',
+      '<div class="tool-actions">' + pickPoint('box','box','在图上框选') + '</div>' + boxFields(normalBounds('band')) +
+      field('spacing','最小道间距 / px',24)+field('floor','最小强度',.06)+field('spread','框半高 / px',13) +
+      block('夹单 · 三窗共用行距',
+        field('clamp_gap_min','行距下限 / px',70)+field('clamp_gap_max','行距上限 / px',85)+field('clamp_half','窗半高 / 行',12)+
+        field('clamp_top_center','上窗心行','','number','placeholder="试夹后填入"')+field('clamp_gap','共同窗距 / px','','number','placeholder="试夹后填入"'), true) +
+      '<div class="tool-actions"><button type="button" class="plain" id="clamp-plan">试夹开单</button></div>' +
+      '<div id="clamp-options"></div>' + submit('保存纸道导览'));
+  }
   const presets = {
-    band:['先找纸上近似横向的读带位置。',normalBounds('band'),field('spacing','最小道间距 / px',24)+field('floor','最小强度',.06)+field('spread','框半高 / px',13)],
     'image-audit':['按小格核对纸面覆盖、裁白和明暗差。',paperBox,field('grid_size','质检分格',4)+field('low_clip','纯黑阈值',.025)+field('high_clip','纯白阈值',.975)+field('min_dark','最低格内明暗差',.15)],
     'paper-findings':['找出可能的褪印、划痕与污迹，再回原图核对。',paperBox,field('contrast','局部明暗异常',.16)+field('minimal_area','最少相连原像素',20)+field('noise_sigma','背景纹理 / px',6)],
     restoration:['在放大框里校读退色墨迹，保留原像与校读副图。',paperBox,select('curve','曲线',[['soft','柔性曲线'],['levels','全局拉伸'],['local','局部提线']],'soft')+field('intensity','校读强度',.75)+field('gamma','中间调',.88)+check('balance','保留原纸颜色',true)],
@@ -267,6 +276,30 @@ function showTool() {
     toast('已填入这份合成练习件的纸尺');
   };
   if (key === 'paper') showNotes();
+  const clampButton = $('#clamp-plan');
+  if (clampButton) clampButton.onclick = event => busy(event.currentTarget, () => clampPlan(form));
+}
+async function clampPlan(form) {
+  const value = argumentsOf(form), box = readBox(value);
+  const plan = await api(scanURL('/clamp-plan'), {method:'POST', data:{
+    area:box, spacing:value.spacing, floor:value.floor, spread:value.spread,
+    clamp:{gap_min:value.clamp_gap_min, gap_max:value.clamp_gap_max, half:value.clamp_half}}});
+  const host = $('#clamp-options');
+  if (!plan.feasible) {
+    host.innerHTML = '<p class="empty">' + esc(plan.note || '没法同时对上三道。') + '</p>';
+    return;
+  }
+  host.innerHTML = '<p class="hint">可夹档位（明显度与居中只列不吃亏的）：</p>' + plan.options.map((option, i) =>
+    '<label class="tag-row clamp-option"><input type="radio" name="clamp_pick" value="' + i + '"><span>上窗心 ' + option.top_center +
+    ' · 窗距 ' + option.gap + ' · 道心 ' + option.lanes.map(lane => lane.center_y).join(' / ') +
+    ' · 最弱明显度 ' + fixed(option.min_prominence, 6) + ' · 最大偏心 ' + option.max_eccentricity + '</span></label>').join('');
+  $$('input[name=clamp_pick]', host).forEach(radio => radio.onchange = () => {
+    const option = plan.options[Number(radio.value)];
+    changeFields(form, {clamp_top_center:option.top_center, clamp_gap:option.gap});
+  });
+  const first = $('input[name=clamp_pick]', host);
+  if (first) { first.checked = true; first.onchange(); }
+  toast('试夹完成，选定档位后保存纸道导览');
 }
 function showNotes() {
   const out = $('#tool-output');
@@ -303,6 +336,9 @@ async function runTool(key,form) {
   }
   const box = readBox(value);
   let data = {...value,region:box,area:box,window:box};
+  if (key==='band' && value.clamp_top_center != null && value.clamp_gap != null)
+    data.clamp={top_center:value.clamp_top_center,gap:value.clamp_gap,half:value.clamp_half,
+                gap_min:value.clamp_gap_min,gap_max:value.clamp_gap_max};
   if (key==='trace') data.anchors=parseRows(value.anchors,['x','y']);
   if (key==='arrival') Object.assign(data,{quiet:interval(value,'quiet'),search:interval(value,'search')});
   if (key==='measures' || key==='signal' || key==='spectrum') data.window=interval(value,'window');
@@ -503,16 +539,27 @@ function paintResult(){
     const labels={ticks:'时齿',possible_gaps:'待核断齿',median_spacing:'中位齿距 / s',bands:'纸带',shown:'待核纸况',observed_fraction:'原扫覆盖',included:'可复核',peaks:'峰数',energy_mm2s:'平方振幅积分',image_width:'宽度 / px',image_height:'高度 / px',adjusted_pixels:'校读像素',confirmed:'可登记'};
     content=cards(Object.fromEntries(Object.entries(p.summary || {}).filter(([,v])=>v==null || ['number','string','boolean'].includes(typeof v)).slice(0,6).map(([k,v])=>[labels[k]||k,v])));
   }
+  if(item.kind==='band'&&p.clamp){
+    const c=p.clamp;
+    content=cards({'上窗心行':c.top_center,'共同窗距 / px':c.gap,'窗半高 / 行':c.half,'道心原行':c.lanes.map(lane=>lane.center_y).join(' / '),'最弱明显度':c.min_prominence,'单签最大偏心':c.max_eccentricity})+
+      '<div class="key-values">'+c.lanes.map((lane,i)=>'<div><span>第'+(i+1)+'窗 · 窗心 '+c.centers[i]+'</span><strong>道心 '+lane.center_y+' · 偏心 '+c.offsets[i]+'</strong></div>').join('')+'</div>'+content;
+  }
   const latest=item.reviews?.[0];
   const badge=item.validity.current ? '<span class="stamp">原扫依据当前有效</span>' : '<span class="stamp warning">源设置有变</span>';
   const summary={...p};
   if(Array.isArray(summary.samples)) summary.samples=summary.samples.slice(0,24);
   out.innerHTML='<div class="result-header"><h4>'+esc(item.name)+'</h4>'+badge+'</div>'+content+
     (p.preview_digest?'<img src="'+url+'preview" alt="'+esc(kindLabel[item.kind]+'图像结果')+'" '+(item.kind==='compare'?'data-probe-compare':'')+'>':'')+
-    '<div class="output-links">'+links+'<button type="button" id="review-button" class="plain">复核记录</button><button type="button" id="replay-button" class="plain">回算核对</button></div>'+
+    '<div class="output-links">'+links+'<button type="button" id="review-button" class="plain">复核记录</button><button type="button" id="replay-button" class="plain">回算核对</button>'+
+    (p.clamp?'<button type="button" id="clamp-check" class="plain">装夹复核</button>':'')+'</div>'+
     (latest?'<p class="readout">最近复核 '+esc(decisionText[latest.decision]+' · '+latest.reviewer+' · '+latest.reason)+'</p>':'')+
     '<div id="compare-sample"></div>'+rawDetails(summary);
   $('#review-button').onclick=()=>reviewDialog(item);
+  const clampCheck=$('#clamp-check');
+  if(clampCheck)clampCheck.onclick=event=>busy(event.currentTarget,async ()=>{
+    const report=await api('/api/results/'+item.id+'/clamp-check',{method:'POST',data:{}});
+    $('#compare-sample').innerHTML=clampReport(report);
+  });
   $('#replay-button').onclick=event=>busy(event.currentTarget,async ()=>{
     const finding=await api('/api/results/'+item.id+'/replay',{method:'POST',data:{}});
     $('#compare-sample').innerHTML=statusPanel(finding.valid?'快照回算一致':'回算发现差异','',
@@ -523,6 +570,14 @@ function paintResult(){
   if(plot) drawWave(plot,p.samples);
   const comparison=$('[data-probe-compare]');
   if(comparison)comparison.onclick=event=>busy(null,()=>compareAt(item,comparison,event));
+}
+function clampReport(report){
+  const rows=(report.windows||[]).map(w=>'<div><span>第'+w.index+'窗 · 窗心 '+w.center+'（'+w.top+'–'+w.bottom+'）</span><strong>'+
+    (w.status==='ok'?'道心 '+w.lanes[0].center_y+' · 偏心 '+w.offset:(w.status==='missing'?'缺道':'多道 · 读到 '+w.count+' 道'))+'</strong></div>').join('');
+  return statusPanel(report.eligible?'装夹复核合格，可签确认':'装夹复核未合格，不能签确认',
+    (report.problems||[]).join('；')||'三窗各读到一道，最大实际偏心未超单签',
+    {'回扫':report.rescan?'有':'没有','最大实际偏心':report.max_eccentricity,'单签限值':report.signed_eccentricity})+
+    (rows?'<div class="key-values">'+rows+'</div>':'');
 }
 function drawWave(canvas,samples) {
   const context=canvas.getContext('2d'), w=canvas.width,h=canvas.height;

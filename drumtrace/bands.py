@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from math import ceil
 from typing import Any
@@ -90,6 +91,176 @@ def band_report(image: Image.Image, settings: Bands, grid: Grid,
         "summary": {"bands": len(chosen), "analyzed_rows": area.height,
                     "uncertain_rows": int((coverage < 0.45).sum())},
     }, Image.alpha_composite(overlay, layer)
+
+
+CLAMP_WINDOWS = 3
+
+
+@dataclass(frozen=True)
+class ClampFixture:
+    gap_min: int
+    gap_max: int
+    half: int
+
+    @classmethod
+    def read(cls, body: Any) -> ClampFixture:
+        value = obj(body, "夹具")
+        half = integer(value.get("half", 12), "窗半高", 2, 60)
+        gap_min = integer(value.get("gap_min", 70), "行距下限", 2 * half + 1, 2000)
+        gap_max = integer(value.get("gap_max", 85), "行距上限", gap_min, min(2000, gap_min + 160))
+        return cls(gap_min, gap_max, half)
+
+    def serial(self) -> dict:
+        return {"windows": CLAMP_WINDOWS, "gap_min": self.gap_min, "gap_max": self.gap_max, "half": self.half}
+
+
+@dataclass(frozen=True)
+class ClampPlacement:
+    fixture: ClampFixture
+    top_center: int
+    gap: int
+
+    @classmethod
+    def read(cls, body: Any) -> ClampPlacement:
+        value = obj(body, "夹单")
+        fixture = ClampFixture.read(value)
+        gap = integer(value.get("gap"), "共同窗距", fixture.gap_min, fixture.gap_max)
+        top_center = integer(value.get("top_center"), "上窗心", 0, 12000)
+        return cls(fixture, top_center, gap)
+
+    def centers(self) -> list[int]:
+        return [self.top_center + index * self.gap for index in range(CLAMP_WINDOWS)]
+
+
+def _window_lanes(sorted_lanes: list[dict], rows: list[int], center: int, half: int) -> list[dict]:
+    low = bisect_left(rows, center - half)
+    high = bisect_right(rows, center + half)
+    return sorted_lanes[low:high]
+
+
+def _clamp_lane(lane: dict) -> dict:
+    return {"center_y": lane["center_y"], "prominence": lane["prominence"]}
+
+
+def clamp_ticket(lanes: list[dict], area: Box, placement: ClampPlacement) -> dict:
+    centers = placement.centers()
+    half = placement.fixture.half
+    require(centers[0] - half >= area.top and centers[-1] + half <= area.bottom - 1,
+            "三窗要完整落在所查范围里")
+    ordered = sorted(lanes, key=lambda lane: lane["center_y"])
+    rows = [lane["center_y"] for lane in ordered]
+    picked, offsets = [], []
+    for index, center in enumerate(centers):
+        inside = _window_lanes(ordered, rows, center, half)
+        require(len(inside) == 1,
+                f"第{index + 1}窗读到 {len(inside)} 道，这个位置没法同时对上三道",
+                window=index + 1, found=len(inside))
+        picked.append(inside[0])
+        offsets.append(inside[0]["center_y"] - center)
+    require(len({lane["center_y"] for lane in picked}) == CLAMP_WINDOWS, "三窗要各对一条不同的实迹")
+    return {
+        "windows": CLAMP_WINDOWS, "half": half, "gap": placement.gap, "top_center": placement.top_center,
+        "gap_min": placement.fixture.gap_min, "gap_max": placement.fixture.gap_max,
+        "centers": centers, "lanes": [_clamp_lane(lane) for lane in picked], "offsets": offsets,
+        "min_prominence": min(lane["prominence"] for lane in picked),
+        "max_eccentricity": max(abs(offset) for offset in offsets),
+    }
+
+
+def clamp_options(lanes: list[dict], area: Box, fixture: ClampFixture) -> list[dict]:
+    ordered = sorted(lanes, key=lambda lane: lane["center_y"])
+    rows = [lane["center_y"] for lane in ordered]
+    half = fixture.half
+    best: dict[tuple, tuple] = {}
+    for gap in range(fixture.gap_min, fixture.gap_max + 1):
+        low = area.top + half
+        high = area.bottom - 1 - half - (CLAMP_WINDOWS - 1) * gap
+        for top_center in range(low, high + 1):
+            centers = [top_center + index * gap for index in range(CLAMP_WINDOWS)]
+            picked = []
+            for center in centers:
+                inside = _window_lanes(ordered, rows, center, half)
+                if len(inside) != 1:
+                    break
+                picked.append(inside[0])
+            else:
+                key = tuple(lane["center_y"] for lane in picked)
+                if len(set(key)) < CLAMP_WINDOWS:
+                    continue
+                offsets = [lane["center_y"] - center for lane, center in zip(picked, centers)]
+                option = {
+                    "top_center": top_center, "gap": gap, "centers": centers,
+                    "lanes": [_clamp_lane(lane) for lane in picked], "offsets": offsets,
+                    "min_prominence": min(lane["prominence"] for lane in picked),
+                    "max_eccentricity": max(abs(offset) for offset in offsets),
+                }
+                order = (option["max_eccentricity"], sum(abs(offset) for offset in offsets), gap, top_center)
+                if key not in best or order < best[key][0]:
+                    best[key] = (order, option)
+    contenders = [option for _, option in best.values()]
+    front = []
+    for option in contenders:
+        dominated = any(
+            other["min_prominence"] >= option["min_prominence"]
+            and other["max_eccentricity"] <= option["max_eccentricity"]
+            and (other["min_prominence"] > option["min_prominence"]
+                 or other["max_eccentricity"] < option["max_eccentricity"])
+            for other in contenders
+        )
+        if not dominated:
+            front.append(option)
+    front.sort(key=lambda option: (-option["min_prominence"], option["max_eccentricity"],
+                                   option["gap"], option["top_center"]))
+    return front
+
+
+def clamp_recheck(lanes: list[dict], ticket: dict) -> dict:
+    ordered = sorted(lanes, key=lambda lane: lane["center_y"])
+    rows = [lane["center_y"] for lane in ordered]
+    half = ticket["half"]
+    signed = ticket["max_eccentricity"]
+    windows, problems, offsets = [], [], []
+    for index, center in enumerate(ticket["centers"]):
+        inside = _window_lanes(ordered, rows, center, half)
+        count = len(inside)
+        status = "ok"
+        if count == 0:
+            status = "missing"
+            problems.append(f"第{index + 1}窗缺道（读到 0 道）")
+        elif count > 1:
+            status = "multiple"
+            problems.append(f"第{index + 1}窗多道（读到 {count} 道）")
+        offset = inside[0]["center_y"] - center if count == 1 else None
+        if offset is not None:
+            offsets.append((index, offset))
+        windows.append({
+            "index": index + 1, "center": center, "top": center - half, "bottom": center + half,
+            "lanes": [_clamp_lane(lane) for lane in inside], "count": count,
+            "offset": offset, "status": status,
+        })
+    single = len(offsets) == CLAMP_WINDOWS
+    actual = max(abs(offset) for _, offset in offsets) if single else None
+    if single:
+        for index, offset in offsets:
+            if abs(offset) > signed:
+                problems.append(f"第{index + 1}窗实际偏心 {abs(offset)} 行，超过单签 {signed}")
+    return {
+        "windows": windows, "signed_eccentricity": signed, "max_eccentricity": actual,
+        "exceeded": actual is not None and actual > signed,
+        "problems": problems, "eligible": not problems,
+    }
+
+
+def clamp_overlay(overlay: Image.Image, area: Box, ticket: dict) -> Image.Image:
+    layer = Image.new("RGBA", overlay.size)
+    draw = ImageDraw.Draw(layer)
+    half = ticket["half"]
+    for center in ticket["centers"]:
+        top = center - half - area.top
+        bottom = center + half - area.top
+        draw.rectangle((0, top, area.width - 1, bottom), outline=(176, 84, 24, 235), width=2)
+        draw.line((0, center - area.top, area.width - 1, center - area.top), fill=(176, 84, 24, 190), width=1)
+    return Image.alpha_composite(overlay, layer)
 
 
 @dataclass(frozen=True)

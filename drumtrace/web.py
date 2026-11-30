@@ -9,7 +9,7 @@ from typing import Any
 from flask import Blueprint, Flask, Response, current_app, jsonify, request, send_file, send_from_directory
 from werkzeug.exceptions import BadRequest, HTTPException, RequestEntityTooLarge
 
-from . import chronology, ink_ledger, marks, packets, witness
+from . import chronology, ink_ledger, marks, packets
 from .catalog import Catalog, ORIGINS, load_demo, read_collection, read_scan, work_search
 from .database import Database
 from .digitize import MAX_FILE, png
@@ -226,6 +226,11 @@ def compute(id, tool):
     return jsonify(workspace().compute(id, tool, document())), 201
 
 
+@api.post("/scans/<id>/clamp-plan")
+def clamp_plan(id):
+    return jsonify(workspace().clamp_plan(id, document()))
+
+
 @api.post("/scans/<id>/archive")
 def create_archive(id):
     data, report = workspace().packet(id, document())
@@ -262,9 +267,12 @@ def replay_result(id):
 
 @api.post("/results/<id>/reviews")
 def review(id):
-    workbench = workspace()
-    item = workbench.db.result(id)
-    return jsonify(witness.review(workbench.db, item, document())), 201
+    return jsonify(workspace().review(id, document())), 201
+
+
+@api.post("/results/<id>/clamp-check")
+def clamp_check(id):
+    return jsonify(workspace().clamp_check(id))
 
 
 @api.post("/results/<id>/envelope")

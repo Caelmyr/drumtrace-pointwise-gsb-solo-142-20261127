@@ -139,7 +139,17 @@ def _image_work(first: Source, kind: str, data: dict) -> Readback:
         values = conform.audit(image, paper, config)
         return Readback(values, conform.audit_overlay(image, values), conform.density_view(image, paper, config))
     if kind == "band":
-        values, preview = bands.band_report(image, bands.Bands.read(settings, *dims), first.grid(), paper)
+        selection = bands.Bands.read(settings, *dims)
+        values, preview = bands.band_report(image, selection, first.grid(), paper)
+        if data.get("clamp"):
+            try:
+                ticket = bands.clamp_ticket(values["bands"], selection.area,
+                                            bands.ClampPlacement.read(data["clamp"]))
+            except ArchiveError:
+                ticket = None
+            if ticket is not None:
+                values["clamp"] = ticket
+                preview = bands.clamp_overlay(preview, selection.area, ticket)
         return Readback(values, preview)
     if kind == "rectify":
         values, preview = bands.rectify(image, bands.Rectify.read(settings), first.scale(), paper)
